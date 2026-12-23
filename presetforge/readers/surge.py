@@ -66,7 +66,10 @@ def parse_fxp(data: bytes) -> SurgeFile:
     if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
         raise SurgeError("patch XML contains a DTD, refusing to parse")
     try:
-        root = ET.fromstring(raw.decode("utf-8", "replace"))
+        # Some patches carry control characters as numeric references, which XML 1.0 forbids.
+        text = re.sub(r"&#(x0*(?:[0-8bBcCeEfF]|1[0-9a-fA-F])|0*(?:[0-8]|1[1-2]|1[4-9]|2\d|3[01]));", "",
+                      raw.decode("utf-8", "replace"))
+        root = ET.fromstring(text)
     except ET.ParseError as exc:
         raise SurgeError(f"patch XML is not valid: {exc}") from exc
     if root.tag != "patch":
@@ -277,8 +280,11 @@ def to_patch(sf: SurgeFile, source_file: str = "") -> Patch:
         for o in p.oscillators:
             o.level /= total
         rep.approx("oscillator levels", "levels scaled down together so the oscillator sum does not exceed 1.0")
-    for what, lv, rt in (("noise", f"{pre}level_noise", f"{pre}route_noise"),
-                         ("ring modulator 1x2", f"{pre}level_ring12", None),
+    noise = P.f(f"{pre}level_noise")
+    if noise > 1e-4 and f"{pre}level_noise" in P.el and not P.i(f"{pre}mute_noise"):
+        p.noise = min(1.0, noise ** 3)
+        rep.approx("noise", "Surge's noise (with its colour control) mapped to Vital's white noise sample")
+    for what, lv, rt in (("ring modulator 1x2", f"{pre}level_ring12", None),
                          ("ring modulator 2x3", f"{pre}level_ring23", None)):
         if P.f(lv) > 1e-4 and not P.i(lv.replace("level", "mute")):
             rep.drop(what, f"{what} source is audible in the patch but Vital has no matching source")
@@ -286,8 +292,9 @@ def to_patch(sf: SurgeFile, source_file: str = "") -> Patch:
         rep.drop("FM", "oscillator FM routing (1>2>3) is not mapped")
     if P.f(pre + "feedback") != 0:
         rep.drop("filter feedback", "filter feedback has no Vital equivalent")
-    if not p.oscillators:
-        raise SurgeError("no audible oscillator in the active scene (noise-only and ring-mod-only patches are not supported)")
+    if not p.oscillators and not p.noise:
+        raise SurgeError("no audible oscillator or noise in the active scene (ring-modulator-only and "
+                         "audio-input patches cannot be translated; use --method match)")
 
     # ---- filters
     cfg = P.i(pre + "fb_config")
@@ -363,12 +370,14 @@ def to_patch(sf: SurgeFile, source_file: str = "") -> Patch:
                 if len(lfo_map) >= 8:
                     return None
                 shape = int(round(P.f(f"{pre}lfo{idx}_shape")))
-                if shape not in _LFO_SHAPES:
+                custom = _custom_lfo(sf, sc, idx, shape, P, pre)
+                if shape not in _LFO_SHAPES and custom is None:
                     rep.drop(f"lfo {idx + 1}", f"{_LFO_OTHER.get(shape, 'unknown')} LFO shape has no Vital equivalent")
                     lfo_map[idx] = -1
                     return None
-                p.lfos.append(Lfo(shape=_LFO_SHAPES[shape], rate_hz=2 ** P.f(f"{pre}lfo{idx}_rate"),
-                                  phase=P.f(f"{pre}lfo{idx}_phase") % 1.0))
+                lfo = custom or Lfo(shape=_LFO_SHAPES[shape], rate_hz=2 ** P.f(f"{pre}lfo{idx}_rate"),
+                                    phase=P.f(f"{pre}lfo{idx}_phase") % 1.0)
+                p.lfos.append(lfo)
                 lfo_map[idx] = len(p.lfos)
                 if sf.xml.find("parameters") is not None and \
                         (P.el.get(f"{pre}lfo{idx}_rate") is not None and P.el[f"{pre}lfo{idx}_rate"].get("temposync") == "1"):
@@ -457,6 +466,32 @@ def to_patch(sf: SurgeFile, source_file: str = "") -> Patch:
     return p
 
 
+def _custom_lfo(sf: SurgeFile, scene: int, idx: int, shape: int, P: _Params, pre: str) -> Lfo | None:
+    """Step sequencer and envelope "LFOs" are just drawn shapes in Vital."""
+    rate = 2 ** P.f(f"{pre}lfo{idx}_rate")
+    if shape == 7:
+        seq = next((e for e in sf.xml.iter("sequence")
+                    if e.get("scene") == str(scene) and e.get("i") == str(idx)), None)
+        if seq is None:
+            return None
+        first = int(seq.get("loop_start", "0"))
+        last = int(seq.get("loop_end", "15"))
+        steps = [float(seq.get(f"s{n}", "0")) for n in range(first, max(first, min(last, 15)) + 1)]
+        points = []
+        for i, v in enumerate(steps):
+            y = max(0.0, min(1.0, v))        # Vital LFOs are one-sided
+            points += [(i / len(steps), y), ((i + 1) / len(steps), y)]
+        return Lfo(points=points, rate_hz=rate / len(steps))     # Surge's rate is steps per second
+    if shape == 6:                                               # envelope: delay-attack-hold-decay
+        k = f"{pre}lfo{idx}_"
+        attack, hold, decay = (2 ** P.f(k + n, -8.0) for n in ("attack", "hold", "decay"))
+        sustain = max(0.0, min(1.0, P.f(k + "sustain", 0.0)))
+        length = attack + hold + decay or 1.0
+        points = [(0.0, 0.0), (attack / length, 1.0), ((attack + hold) / length, 1.0), (1.0, sustain)]
+        return Lfo(points=points, rate_hz=1.0 / length, one_shot=True)
+    return None
+
+
 def _pct(v: float) -> float:
     return max(0.0, min(1.0, v))
 
@@ -478,6 +513,13 @@ def _convert_fx(P: _Params, n: int, t: int) -> Fx | None:
     if t == 12:     # flanger (mix is bipolar)
         return Fx("flanger", _pct(abs(g(10, 0.5))), {"rate_hz": 2 ** g(2, -1.0), "depth": _pct(g(3, 0.5)),
                                                       "feedback": _pct(g(7, 0.0))})
+    if t in (6, 16):    # EQ (three bands: gain dB, frequency in semitones from 440 Hz)
+        if t == 16:
+            return None
+        hz = lambda v: 440.0 * 2 ** (v / 12.0)   # noqa: E731
+        return Fx("eq", 1.0, {"low_gain_db": g(0), "low_hz": hz(g(1, -24.0)),
+                              "band_gain_db": g(3), "band_hz": hz(g(4, 14.0)),
+                              "high_gain_db": g(6), "high_hz": hz(g(7, 36.0))})
     if t == 5:      # distortion
         model = int(round(g(11, 0)))
         typ = {0: "soft clip", 1: "hard clip", 2: "soft clip", 3: "sine fold", 4: "bit crush"}.get(model, "soft clip")

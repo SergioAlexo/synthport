@@ -532,3 +532,73 @@ def patches_from_file_lenient(path: str) -> tuple[list[Patch], list[str], list[s
             patches.append(Patch())
             errors.append(f"voice {i} ({v.name}): {type(exc).__name__}: {exc}")
     return patches, warnings, errors
+
+
+# --------------------------------------------------------------------------- reference renderer
+
+def _envelope_curve(op: Operator, n_blocks: int, off_block: int):
+    """Level (Dexed units) per 64-sample block, following env.cc's rising/falling laws."""
+    import numpy as np
+
+    targets = [_abs_units(l, op.output_level) for l in op.levels]
+    out = np.empty(n_blocks)
+    level, stage = targets[3], 0
+    for i in range(n_blocks):
+        if i == off_block:
+            stage = 3
+        target = targets[stage]
+        q = min(63, (op.rates[stage] * 41) >> 6)
+        step = ((4 + (q & 3)) << (2 + 6 + (q >> 2))) / 65536.0
+        if level < target:
+            level = max(level, min(1716.0, target))
+            level = min(target, level + step * max(17 - level / 256, 0.5))
+        else:
+            level = max(target, level - step)
+        out[i] = level
+        if level == target and stage < 2:
+            stage += 1
+    return out
+
+
+def render(v: DxVoice, note: int, velocity: int = 100, hold: float = 1.5, total: float = 2.5, rate: int = 44100):
+    """All six operators, the real algorithm and the envelopes, as a mono float array.
+
+    Not a DX7 emulation (no velocity/level/rate scaling, pitch EG or LFO) but it keeps everything
+    Vital's three oscillators cannot, so sound matching has something faithful to aim at.
+    """
+    import numpy as np
+
+    n = int(total * rate)
+    n_blocks = n // 64 + 1
+    off = int(hold * rate) // 64
+    carriers, mods, fb_op = algorithm_topology(v.algorithm)
+    outputs: dict[int, "np.ndarray"] = {}
+    t = np.arange(n) / rate
+    for num in range(6, 0, -1):               # modulators always have higher numbers
+        op = v.ops[num - 1]
+        if op.output_level <= 0:
+            outputs[num] = np.zeros(n)
+            continue
+        levels = _envelope_curve(op, n_blocks, off)
+        amp = np.where(levels <= 16, 0.0, 2.0 ** ((levels - _PEAK_UNITS) / 256.0))
+        amp = np.interp(np.arange(n), np.arange(n_blocks) * 64, amp)
+        semis, fixed = op_semitones(op, v.transpose)
+        base = 130.8128 if fixed else 440.0 * 2 ** ((note - 69) / 12)
+        phase = 2 * np.pi * base * 2 ** (semis / 12) * t
+        for src in mods.get(num, []):
+            if src in outputs and src != num:
+                phase = phase + _MAX_BETA * outputs[src]
+        if num == fb_op and v.feedback > 0:
+            k = _MAX_BETA / 2.0 ** (9 - v.feedback)
+            y1 = y2 = 0.0
+            out = [0.0] * n
+            sin = math.sin
+            for i, (ph, a) in enumerate(zip(phase.tolist(), amp.tolist())):
+                y = sin(ph + k * (y1 + y2)) * a
+                out[i] = y
+                y2, y1 = y1, y
+            outputs[num] = np.array(out)
+        else:
+            outputs[num] = np.sin(phase) * amp
+    mix = sum(outputs[c] for c in carriers) / max(len(carriers), 1)
+    return np.asarray(mix, dtype=np.float32)

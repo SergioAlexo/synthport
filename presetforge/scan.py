@@ -42,7 +42,9 @@ def expand(paths: list[str]) -> tuple[list[Path], list[str]]:
 
 def scan_item(path: Path) -> dict:
     d = detect(path)
-    item = {"path": str(path), "synth": d.synth, "name": d.name, "supported": d.supported}
+    # This interface only offers file-to-file readers, not plugin hosting or audio matching.
+    item = {"path": str(path), "synth": d.synth, "name": d.name,
+            "supported": d.supported and d.native and d.synth not in ("audio", "rapid")}
     if d.reason:
         item["reason"] = d.reason
     return item

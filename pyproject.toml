@@ -4,18 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "presetforge"
-version = "0.1.0"
-description = "Synth preset conversion engine for Music Tag Cleaner (JSON-lines CLI)"
+version = "1.0.0"
+description = "Convert any synth preset to Vital from the command line"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.11"
 dependencies = [
     "serum2vital[serum2] @ git+https://github.com/btesser/serum2vital@b67d9d3",
+    "numpy",
+    "vita",
+    "pedalboard",
 ]
 
 [project.optional-dependencies]
-verify = ["vita", "numpy"]
-dev = ["pytest", "vita", "numpy"]
+verify = []
+dev = ["pytest", "pyinstaller"]
 
 [project.scripts]
 presetforge = "presetforge.cli:main"

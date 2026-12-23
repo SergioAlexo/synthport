@@ -1,5 +1,9 @@
+import multiprocessing
 import sys
 
-from .cli import main
+from presetforge.cli import main
 
-sys.exit(main())
+# Guarded: worker processes re-import the main module, and a frozen exe needs freeze_support.
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    sys.exit(main())

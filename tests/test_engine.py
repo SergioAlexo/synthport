@@ -1,3 +1,4 @@
+from presetforge import FORMATS, __version__
 import json
 import os
 import subprocess
@@ -33,11 +34,11 @@ def test_version():
     rc, lines = run("version")
     assert rc == 0
     data = one_result(lines)
-    assert data == {"name": "presetforge", "version": "0.1.0", "formats": ["serum1", "serum2", "surge", "dexed", "vital"]}
+    assert data == {"name": "presetforge", "version": __version__, "formats": FORMATS}
 
 
 def test_bad_args_fatal_error_line():
-    proc = subprocess.run([sys.executable, "-m", "presetforge", "nope"], capture_output=True, text=True)
+    proc = subprocess.run([sys.executable, "-m", "presetforge", "scan"], capture_output=True, text=True)
     assert proc.returncode != 0
     assert json.loads(proc.stdout.splitlines()[0])["event"] == "error"
 

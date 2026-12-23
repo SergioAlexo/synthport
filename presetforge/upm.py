@@ -98,6 +98,9 @@ class Lfo:
     shape: str = "triangle"          # sine | triangle | saw | square
     rate_hz: float = 1.0
     phase: float = 0.0               # 0..1
+    points: list | None = None       # custom shape as [(x, value)] in 0..1, overrides `shape`
+    smooth: bool = False
+    one_shot: bool = False           # runs once per note, like an envelope
 
 
 @dataclass
@@ -136,5 +139,6 @@ class Patch:
     mod_matrix: list[ModRoute] = field(default_factory=list)
     fx: list[Fx] = field(default_factory=list)
     voice: Voice = field(default_factory=Voice)
+    noise: float = 0.0               # white noise level, linear amplitude 0..1
     foreign: dict[str, Any] = field(default_factory=dict)
     report: Report = field(default_factory=Report)

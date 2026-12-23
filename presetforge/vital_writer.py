@@ -231,12 +231,26 @@ def build_vital(patch: Patch) -> dict:
     if len(patch.envelopes) > 6:
         rep.drop("envelopes", f"{len(patch.envelopes) - 6} extra envelope(s) beyond Vital's 6")
     for i, l in enumerate(patch.lfos[:8], 1):
-        st["lfos"][i - 1].update({"name": l.shape.capitalize(), **_lfo_points(l.shape)})
+        if l.points:
+            # Vital stores y downwards (0 = full value).
+            flat = [v for x, y in l.points for v in (float(x), float(1.0 - y))]
+            st["lfos"][i - 1].update({"name": "Custom", "num_points": len(l.points), "points": flat,
+                                      "powers": [0.0] * len(l.points), "smooth": l.smooth})
+        else:
+            st["lfos"][i - 1].update({"name": l.shape.capitalize(), **_lfo_points(l.shape)})
+        if l.one_shot:
+            S.set(f"lfo_{i}_sync_type", 2)
         S.set(f"lfo_{i}_sync", 0)
         S.set(f"lfo_{i}_frequency", math.log2(max(l.rate_hz, 1e-3)), f"lfo {i} rate")
         S.set(f"lfo_{i}_phase", l.phase)
     if len(patch.lfos) > 8:
         rep.drop("lfos", f"{len(patch.lfos) - 8} extra LFO(s) beyond Vital's 8")
+
+    # --- noise (Vital's init sample is white noise)
+    if patch.noise > 0:
+        S.set("sample_on", 1)
+        S.set("sample_level", math.sqrt(min(patch.noise, 1.0)))
+        S.set("sample_destination", 0 if filters else 4)
 
     # --- effects
     for fx in patch.fx:
@@ -310,6 +324,12 @@ def _write_fx(S: _Settings, fx) -> None:
         for a, b in (("depth", f"{k}_mod_depth"), ("feedback", f"{k}_feedback")):
             if a in pr:
                 S.set(b, pr[a])
+    elif k == "eq":
+        S.set("eq_on", 1)
+        for band in ("low", "band", "high"):
+            if f"{band}_gain_db" in pr:
+                S.set(f"eq_{band}_gain", max(-15.0, min(15.0, pr[f"{band}_gain_db"])))
+                S.set(f"eq_{band}_cutoff", max(8.0, min(136.0, hz_to_note(pr[f"{band}_hz"]))))
     else:
         S.patch.report.drop(f"fx {k}", "effect type not supported by the writer")
 
