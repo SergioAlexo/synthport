@@ -206,6 +206,8 @@ def _choose(res: Result, patch, reference, opts: Options, ctx: Context) -> Resul
     from .vital_writer import build_vital
 
     native_doc = None
+    if patch is not None and patch.meta.name:
+        res.name = patch.meta.name        # the .fxp header garbles non-English names
     if patch is not None and opts.method in ("auto", "native"):
         native_doc = build_vital(patch)
         res.approximated, res.dropped = patch.report.approximated, patch.report.dropped
