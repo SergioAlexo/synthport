@@ -16,7 +16,7 @@ def make_synth():
         import numpy  # noqa: F401
         import vita
     except ImportError as exc:
-        raise VerifyUnavailable("verify needs: pip install presetforge[verify]") from exc
+        raise VerifyUnavailable("verify needs: pip install synthport[verify]") from exc
     synth = vita.Synth()
     synth.set_sample_rate(44100)
     return synth

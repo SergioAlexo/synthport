@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from presetforge.readers import surge
-from presetforge.readers.surge import SurgeError
+from synthport.readers import surge
+from synthport.readers.surge import SurgeError
 
 DEFAULT_SURGE = r"C:\Users\PashchenkoS\Desktop\claude\preset-spikes\surge\resources\data\patches_factory"
-SURGE_FIXTURES = Path(os.environ.get("PRESETFORGE_SURGE_FIXTURES", DEFAULT_SURGE))
+SURGE_FIXTURES = Path(os.environ.get("SYNTHPORT_SURGE_FIXTURES", DEFAULT_SURGE))
 needs_surge = pytest.mark.skipif(not SURGE_FIXTURES.is_dir(), reason="Surge factory patches not available")
 
 
@@ -118,7 +118,7 @@ def test_bad_files():
 
 def test_synthetic_patch_loads_in_vita(tmp_path):
     vita = pytest.importorskip("vita")
-    from presetforge.vital_writer import write_vital
+    from synthport.vital_writer import write_vital
     p = surge.to_patch(surge.parse_fxp(build_fxp(basic_params())))
     path = tmp_path / "s.vital"
     write_vital(p, path)
@@ -129,7 +129,7 @@ def test_synthetic_patch_loads_in_vita(tmp_path):
 def test_factory_patches_convert_and_load(tmp_path):
     vita = pytest.importorskip("vita")
     np = pytest.importorskip("numpy")
-    from presetforge.vital_writer import write_vital
+    from synthport.vital_writer import write_vital
     files = sorted(SURGE_FIXTURES.rglob("*.fxp"))[:60]
     assert files
     synth = vita.Synth()

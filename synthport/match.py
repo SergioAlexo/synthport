@@ -29,6 +29,7 @@ from .vital_writer import WAVE_SIZE, build_vital
 
 SR = 44100
 N_FRAMES = 96
+REGISTER_FRAMES = 64      # per register; three registers fit in Vital's 256
 SAMPLER_BELOW = 65.0      # resynthesis worse than this is worth replacing with the recording itself
 
 
@@ -127,19 +128,22 @@ def _fundamental(mono: np.ndarray, note: int) -> float:
     return float(f0 * 2 ** (cents[int(np.argmax(fine))] / 1200))
 
 
-def harmonic_frames(mono: np.ndarray, f0: float, seconds: float) -> tuple[list[np.ndarray], float]:
-    """N_FRAMES single cycles spread over [0, seconds], amplitudes as recorded.
+def harmonic_frames(mono: np.ndarray, f0: float, seconds: float, count: int = N_FRAMES,
+                    stretch: int = 1) -> tuple[list[np.ndarray], float]:
+    """`count` single cycles (`stretch` > 1 writes each cycle for a fundamental that many times
+    lower, so registers that sound in different octaves can share one oscillator transpose) spread over [0, seconds], amplitudes as recorded.
     Returns (frames, share of energy the harmonics explain)."""
     period = SR / f0
     size = int(max(1024, min(8192, 4 * period)))
     n_harm = max(1, min(WAVE_SIZE // 2 - 1, int(0.45 * SR / f0)))
     win = np.hanning(size)
+    n_harm = min(n_harm, (WAVE_SIZE // 2 - 1) // stretch)
     k = np.arange(1, n_harm + 1)
     basis = np.exp(-2j * np.pi * np.outer(k, np.arange(size)) * f0 / SR)
     padded = np.pad(mono, (size, size))
     end = min(len(mono), int(seconds * SR))
     frames, explained, energy = [], 0.0, 0.0
-    for t in np.linspace(0, max(end - 1, 0), N_FRAMES):
+    for t in np.linspace(0, max(end - 1, 0), count):
         start = int(t) + size // 2
         seg = padded[start:start + size]
         coef = basis @ (seg * win) * 2 / win.sum()
@@ -149,7 +153,7 @@ def harmonic_frames(mono: np.ndarray, f0: float, seconds: float) -> tuple[list[n
         # frame's own start, so relative harmonic phases (the wave shape) are preserved.
         phase = phase - k * phase[0]
         spec = np.zeros(WAVE_SIZE // 2 + 1, dtype=complex)
-        spec[1:n_harm + 1] = amp * np.exp(1j * phase) * WAVE_SIZE / 2
+        spec[k * stretch] = amp * np.exp(1j * phase) * WAVE_SIZE / 2
         frames.append(np.fft.irfft(spec, WAVE_SIZE))
         rms2 = float((seg ** 2 * win).sum() / win.sum())
         explained += min(rms2, float((amp ** 2).sum() / 2))
@@ -172,17 +176,30 @@ def _release_seconds(mono: np.ndarray, hold: float) -> float:
     return float(below[0] / SR) if len(below) else float((len(env) - off) / SR)
 
 
-def _wavetable_doc(t: Target, name: str) -> tuple[dict, float]:
-    mono = t.audio.mean(axis=0)
-    f0 = _fundamental(mono, t.note)
-    frames, explained = harmonic_frames(mono, f0, t.hold)
+def _wavetable_doc(targets: list[Target], name: str) -> tuple[dict, float]:
+    """One oscillator, one wavetable. With several targets (one per register, lowest first) the
+    table holds a section for each and the played note picks the section, so a fixed filter or
+    formant stays roughly where it was instead of sliding with the keyboard."""
+    count = N_FRAMES if len(targets) == 1 else REGISTER_FRAMES
+    monos = [t.audio.mean(axis=0) for t in targets]
+    f0s = [_fundamental(m, t.note) for m, t in zip(monos, targets)]
+    semis = [12 * math.log2(f / note_hz(t.note)) for f, t in zip(f0s, targets)]
+    base = min(semis)
+    frames: list[np.ndarray] = []
+    shares = []
+    for mono, t, f0, s in zip(monos, targets, f0s, semis):
+        stretch = 2 ** max(0, int(round((s - base) / 12)))
+        got, explained = harmonic_frames(mono, f0, t.hold, count, stretch)
+        frames += got
+        shares.append(explained)
     peak = max(float(np.abs(f).max()) for f in frames) or 1.0
     frames = [f / peak for f in frames]
 
+    mid = targets[len(targets) // 2]
     patch = Patch()
     patch.meta.name = name
     patch.oscillators = [Osc(shape="sine", transpose=0.0, level=0.5, random_phase=False)]
-    release = _release_seconds(mono, t.hold)
+    release = _release_seconds(monos[len(targets) // 2], mid.hold)
     patch.envelopes = [Envelope(attack=0.001, decay=0.5, sustain=1.0, release=max(0.01, release))]
     doc = build_vital(patch)
     st = doc["settings"]
@@ -191,23 +208,35 @@ def _wavetable_doc(t: Target, name: str) -> tuple[dict, float]:
     wt["name"] = name
     wt["full_normalize"] = False      # the frames' relative loudness *is* the amplitude envelope
     wt["remove_all_dc"] = True
+    spread = 255 / (count - 1) if len(targets) == 1 else 1.0
     wt["groups"][0]["components"][0] = {
         "type": "Wave Source", "interpolation": 1, "interpolation_style": 1,
-        "keyframes": [{"position": int(round(i * 255 / (N_FRAMES - 1))), "wave_data": _b64(f, "<f4")}
+        "keyframes": [{"position": int(round(i * spread)), "wave_data": _b64(f, "<f4")}
                       for i, f in enumerate(frames)],
     }
-    semis = 12 * math.log2(f0 / note_hz(t.note))
-    whole = int(round(semis))
+    whole = int(round(base))
     st["osc_1_transpose"] = float(max(-48, min(48, whole)))
-    st["osc_1_tune"] = max(-1.0, min(1.0, semis - whole))
+    st["osc_1_tune"] = max(-1.0, min(1.0, base - whole))
     st["osc_1_wave_frame"] = 0.0
     st["lfos"][0].update({"name": "Time", "num_points": 2, "points": [0, 1, 1, 0], "powers": [0, 0], "smooth": False})
     st["lfo_1_sync"] = 0.0
     st["lfo_1_sync_type"] = 2.0       # "Envelope": runs once per note, then holds the last frame
-    st["lfo_1_frequency"] = max(-7.0, min(9.0, math.log2(1.0 / max(t.hold, 0.05))))
+    st["lfo_1_frequency"] = max(-7.0, min(9.0, math.log2(1.0 / max(mid.hold, 0.05))))
     st["modulations"][0] = {"source": "lfo_1", "destination": "osc_1_wave_frame"}
-    st["modulation_1_amount"] = 255.0 / 256.0
-    return doc, explained
+    st["modulation_1_amount"] = (255.0 if len(targets) == 1 else count - 1) / 256.0
+    if len(targets) > 1:
+        # A staircase over the keyboard (x = note / 127; Vital stores y upside down).
+        last = (len(targets) - 1) * count
+        points = [0.0, 1.0]
+        for i in range(1, len(targets)):
+            edge = (targets[i - 1].note + targets[i].note) / 2 / 127
+            points += [edge, 1.0 - (i - 1) * count / last, edge + 1e-4, 1.0 - i * count / last]
+        points += [1.0, 0.0]
+        st["modulations"][1] = {"source": "note", "destination": "osc_1_wave_frame", "line_mapping": {
+            "name": "Registers", "num_points": len(points) // 2, "points": points,
+            "powers": [0.0] * (len(points) // 2), "smooth": False}}
+        st["modulation_2_amount"] = last / 256.0
+    return doc, float(np.mean(shares))
 
 
 def _sampler_doc(t: Target, name: str) -> dict:
@@ -284,17 +313,23 @@ class MatchResult:
     notes: list[str]
 
 
-def match(t: Target, name: str, mode: str = "auto", renderer: Renderer | None = None) -> MatchResult:
-    """mode: auto | wavetable | sampler."""
+def match(t: Target, name: str, mode: str = "auto", renderer: Renderer | None = None,
+          others: list[Target] | None = None) -> MatchResult:
+    """mode: auto | wavetable | sampler. `others` are the same preset played in other registers;
+    the wavetable then changes with the key and is scored on all of them."""
     renderer = renderer or Renderer()
     ref = score.features(t.audio, SR)
+    registers = sorted([t, *(others or [])], key=lambda x: x.note)
+    refs = [ref if x is t else score.features(x.audio, SR) for x in registers]
 
-    def rate(doc) -> float:
-        return score.compare(ref, score.features(renderer.render(doc, t.note, t.velocity, t.hold, t.total), SR))
+    def rate(doc, targets=None, features=None) -> float:
+        return float(np.mean([
+            score.compare(f, score.features(renderer.render(doc, x.note, x.velocity, x.hold, x.total), SR))
+            for x, f in zip(targets or registers, features or refs)]))
 
     wt = sm = None
     if mode in ("auto", "wavetable"):
-        doc, explained = _wavetable_doc(t, name)
+        doc, explained = _wavetable_doc(registers, name)
         best, best_score, used = doc, rate(doc), []
         width = ref["width"]
         # A mono, purely harmonic sound that already matches has nothing left to try.
@@ -309,8 +344,9 @@ def match(t: Target, name: str, mode: str = "auto", renderer: Renderer | None = 
         wt = MatchResult(best, "wavetable", best_score, notes)
     if mode == "sampler" or (mode == "auto" and wt.score < SAMPLER_BELOW):
         doc = _sampler_doc(t, name)
-        sm = MatchResult(doc, "sampler", rate(doc),
+        sm = MatchResult(doc, "sampler", 0.0,
                          ["the recording is played by Vital's sampler; most faithful near the recorded note"])
+        sm.score = rate(doc)
     if wt is None and sm is None:
         raise MatchError(f"unknown match mode {mode!r}")
     # A sampler copy scores almost perfectly on its own note by construction, so in auto mode it

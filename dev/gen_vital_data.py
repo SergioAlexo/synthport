@@ -1,4 +1,4 @@
-"""Regenerate presetforge/data/*.json from vita (dev-only; needs `pip install vita`).
+"""Regenerate synthport/data/*.json from vita (dev-only; needs `pip install vita`).
 
 vital_init.json   Vital's own init preset (Vital is GPL-3, same as this package).
 vital_ranges.json {control: [min, max, is_discrete, [option names]]} for every control.
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import vita
 
-out = Path(__file__).resolve().parent.parent / "presetforge" / "data"
+out = Path(__file__).resolve().parent.parent / "synthport" / "data"
 s = vita.Synth()
 s.load_init_preset()
 (out / "vital_init.json").write_text(s.to_json(), encoding="utf-8")

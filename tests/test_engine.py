@@ -1,4 +1,4 @@
-from presetforge import FORMATS, __version__
+from synthport import FORMATS, __version__
 import json
 import os
 import subprocess
@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 
 DEFAULT_FIXTURES = r"C:\Users\PashchenkoS\Desktop\claude\preset-spikes\serum2vital\DebugPresets"
-FIXTURES = Path(os.environ.get("PRESETFORGE_FIXTURES", DEFAULT_FIXTURES))
+FIXTURES = Path(os.environ.get("SYNTHPORT_FIXTURES", DEFAULT_FIXTURES))
 
 needs_fixtures = pytest.mark.skipif(not FIXTURES.is_dir(), reason="fixtures not available")
 
 
 def run(*args):
-    proc = subprocess.run([sys.executable, "-m", "presetforge", *args, "--json"],
+    proc = subprocess.run([sys.executable, "-m", "synthport", *args, "--json"],
                           capture_output=True, text=True, encoding="utf-8")
     lines = [json.loads(line) for line in proc.stdout.splitlines()]  # every line must be JSON
     return proc.returncode, lines
@@ -34,11 +34,11 @@ def test_version():
     rc, lines = run("version")
     assert rc == 0
     data = one_result(lines)
-    assert data == {"name": "presetforge", "version": __version__, "formats": FORMATS}
+    assert data == {"name": "synthport", "version": __version__, "formats": FORMATS}
 
 
 def test_bad_args_fatal_error_line():
-    proc = subprocess.run([sys.executable, "-m", "presetforge", "scan"], capture_output=True, text=True)
+    proc = subprocess.run([sys.executable, "-m", "synthport", "scan"], capture_output=True, text=True)
     assert proc.returncode != 0
     assert json.loads(proc.stdout.splitlines()[0])["event"] == "error"
 
@@ -116,7 +116,7 @@ def test_verify_bad_file(tmp_path):
 
 
 def test_classify_notes():
-    from presetforge.convert import classify_notes
+    from synthport.convert import classify_notes
 
     a, d = classify_notes([
         "approximation: osc A unison stack 'x' -> Vital style 2",

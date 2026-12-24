@@ -6,12 +6,12 @@ import sys
 import pytest
 
 from dexed_fixtures import eplano, sine_bank, six_op_stack, two_op
-from presetforge.readers import dexed
+from synthport.readers import dexed
 from test_surge import SURGE_FIXTURES, basic_params, build_fxp, needs_surge
 
 
 def run(*args):
-    proc = subprocess.run([sys.executable, "-m", "presetforge", *args, "--json"],
+    proc = subprocess.run([sys.executable, "-m", "synthport", *args, "--json"],
                           capture_output=True, text=True, encoding="utf-8")
     lines = [json.loads(line) for line in proc.stdout.splitlines()]
     results = [l for l in lines if l["event"] == "result"]

@@ -10,15 +10,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from presetforge import cli, containers
-from presetforge.detect import detect
-from presetforge.engine import note_from_name
+from synthport import cli, containers
+from synthport.detect import detect
+from synthport.engine import note_from_name
 
 from dexed_fixtures import eplano, six_op_stack
-from presetforge.readers import dexed, rapid
+from synthport.readers import dexed, rapid
 
 vita = pytest.importorskip("vita")
-from presetforge import match, score  # noqa: E402
+from synthport import match, score  # noqa: E402
 
 SR = match.SR
 
@@ -56,6 +56,19 @@ def test_octave_below_the_key_is_found():
     target = match.Target(match.prepare(saw(36), SR), 48, 2.0)
     found = match.match(target, "sub", "wavetable")
     assert found.doc["settings"]["osc_1_transpose"] == -12
+
+
+def test_registers_follow_the_keyboard():
+    """A sine low down and a saw higher up: one preset has to play both."""
+    t = np.arange(SR * 2) / SR
+    low = np.sin(2 * np.pi * match.note_hz(36) * t) * 0.3
+    low = match.Target(np.vstack([low, low]), 36, 2.0)
+    high = match.Target(match.prepare(saw(72), SR), 72, 2.0)
+    found = match.match(high, "two", "wavetable", others=[low])
+    renderer = match.Renderer()
+    for target in (low, high):
+        out = renderer.render(found.doc, target.note, 100, 2.0, 2.0)
+        assert score.similarity(target.audio, out) > 80
 
 
 def test_silence_is_refused():

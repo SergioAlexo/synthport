@@ -1,4 +1,4 @@
-"""Machine interface: `presetforge <version|scan|convert|verify> --json ...`, stdout = JSON lines
+"""Machine interface: `synthport <version|scan|convert|verify> --json ...`, stdout = JSON lines
 only. Music Tag Cleaner drives the engine through this, so its shapes are a frozen contract; the
 human command line is cli.py."""
 
@@ -23,7 +23,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = _Parser(prog="presetforge")
+    p = _Parser(prog="synthport")
     sub = p.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
 
     def common(sp):
@@ -42,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def cmd_version(args, out):
-    out.result({"name": "presetforge", "version": __version__, "formats": FORMATS})
+    out.result({"name": "synthport", "version": __version__, "formats": FORMATS})
 
 
 def cmd_scan(args, out):

@@ -6,8 +6,8 @@ import pytest
 vita = pytest.importorskip("vita")
 np = pytest.importorskip("numpy")
 
-from presetforge.upm import (Envelope, Filter, Fx, Lfo, ModRoute, Osc, Patch, Voice)  # noqa: E402
-from presetforge.vital_writer import build_vital, write_vital  # noqa: E402
+from synthport.upm import (Envelope, Filter, Fx, Lfo, ModRoute, Osc, Patch, Voice)  # noqa: E402
+from synthport.vital_writer import build_vital, write_vital  # noqa: E402
 
 
 def load(tmp_path, patch):

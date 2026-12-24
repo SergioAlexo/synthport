@@ -7,8 +7,8 @@ vital_writer.FM_AMOUNT_TO_BETA. Needs vita + numpy.
 import numpy as np
 import vita
 
-from presetforge.upm import Osc, Patch
-from presetforge.vital_writer import build_vital
+from synthport.upm import Osc, Patch
+from synthport.vital_writer import build_vital
 import json
 
 SR = 44100

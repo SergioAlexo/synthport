@@ -1,6 +1,6 @@
-"""presetforge [OPTIONS] INPUT... — the human command line (yt-dlp style).
+"""synthport [OPTIONS] INPUT... — the human command line (yt-dlp style).
 
-`presetforge version|scan|convert|verify ...` is the separate JSON-lines interface that other
+`synthport version|scan|convert|verify ...` is the separate JSON-lines interface that other
 programs drive (protocol_cli.py).
 """
 
@@ -40,14 +40,14 @@ Containers, opened automatically
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="presetforge", usage="presetforge [OPTIONS] INPUT [INPUT...]",
+        prog="synthport", usage="synthport [OPTIONS] INPUT [INPUT...]",
         description="Convert synth presets (or recordings of any synth) to Vital presets. "
                     "Inputs are files or folders. Source files are never modified.")
     p.add_argument("inputs", nargs="*", metavar="INPUT")
     p.add_argument("--version", action="version", version=__version__)
 
     g = p.add_argument_group("output")
-    g.add_argument("-P", "--paths", metavar="DIR", default="presetforge-out", help="output folder (default: %(default)s)")
+    g.add_argument("-P", "--paths", metavar="DIR", default="synthport-out", help="output folder (default: %(default)s)")
     g.add_argument("-o", "--output", metavar="TEMPLATE", default=DEFAULT_TEMPLATE,
                    help="name template; fields: name, synth, folder, category, author, method, source, ext "
                         "(default: %(default)s)")
@@ -65,6 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--no-plugins", action="store_true", help="never load installed plugins")
     g.add_argument("--audio", action="store_true", help="also convert audio files found inside folders")
     g.add_argument("--note", type=int, metavar="MIDI", help="note played on recordings / used to compare (C4=60)")
+    g.add_argument("--registers", type=int, default=3, choices=(1, 3),
+                   help="notes a sound match samples: 3 follows the keyboard better (default), "
+                        "1 is faster with smaller files")
     g.add_argument("--serum-root", metavar="DIR", help="Serum preset folder (for its wavetables)")
     g.add_argument("--max-frames", type=int, metavar="N", help="limit Serum wavetable frames")
 
@@ -95,8 +98,8 @@ def _config_args(argv: list[str]) -> list[str]:
             path = Path(a.split("=", 1)[1])
     if path is None:
         base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
-        default = Path(base) / "presetforge" / "config"
-        beside = Path(sys.executable).with_name("presetforge.conf") if getattr(sys, "frozen", False) else None
+        default = Path(base) / "synthport" / "config"
+        beside = Path(sys.executable).with_name("synthport.conf") if getattr(sys, "frozen", False) else None
         path = next((p for p in (beside, default) if p and p.is_file()), None)
     if path is None:
         return []
@@ -209,11 +212,11 @@ class Writer:
 
 
 def vital_preset_folder() -> Path:
-    return Path.home() / "Documents" / "Vital" / "User" / "Presets" / "presetforge"
+    return Path.home() / "Documents" / "Vital" / "User" / "Presets" / "synthport"
 
 
 def _digest(path: Path, method: str) -> str:
-    h = hashlib.sha1(method.encode())
+    h = hashlib.sha1(method.encode())     # "method" also carries the register count
     h.update(path.read_bytes())
     return h.hexdigest()
 
@@ -249,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not args.inputs:
         parser.print_usage(sys.stderr)
-        print("presetforge: error: give at least one INPUT (or --list-synths)", file=sys.stderr)
+        print("synthport: error: give at least one INPUT (or --list-synths)", file=sys.stderr)
         return 2
     if args.serum_root and not Path(args.serum_root).is_dir():
         print(f"ERROR: --serum-root {args.serum_root} is not a folder", file=sys.stderr)
@@ -261,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     if not files:
         print("ERROR: no presets found", file=sys.stderr)
         return 1
-    say(f"[presetforge] {len(files)} file(s) to convert")
+    say(f"[synthport] {len(files)} file(s) to convert")
 
     if args.simulate:
         from .containers import CONTAINER_EXTENSIONS
@@ -287,19 +290,20 @@ def main(argv: list[str] | None = None) -> int:
     if archive_path:
         keep = []
         for f, rel in files:
-            key = _digest(f, args.method)
+            key = _digest(f, args.method if args.registers == 1 else f"{args.method}/{args.registers}")
             if key in archive:
                 continue
             digests[str(f)] = key
             keep.append((f, rel))
         if len(keep) < len(files):
-            say(f"[presetforge] {len(files) - len(keep)} already in the archive, skipped")
+            say(f"[synthport] {len(files) - len(keep)} already in the archive, skipped")
         files = keep
 
     from .engine import Options
     from .pool import run
 
     opts = Options(method=args.method, plugin=args.plugin, use_plugins=not args.no_plugins, note=args.note,
+                   registers=args.registers,
                    serum_root=args.serum_root, max_frames=args.max_frames, preview=args.preview)
     base = vital_preset_folder() if args.install else Path(args.paths)
     writer = Writer(base, args.output, args.force_overwrites)
@@ -343,5 +347,5 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if args.report:
             Path(args.report).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    say(f"[presetforge] {ok} converted, {failed} failed -> {base.resolve()}")
+    say(f"[synthport] {ok} converted, {failed} failed -> {base.resolve()}")
     return 1 if (failed or missing) else 0

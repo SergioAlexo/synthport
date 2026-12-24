@@ -24,6 +24,7 @@ from .detect import AUDIO_EXTENSIONS, VST2_PLUGINS, Detected, detect
 NATIVE_GOOD = 80.0       # above this a native patch is not worth second-guessing
 NATIVE_BIAS = 8.0        # an editable native patch wins unless a match is clearly closer
 HOLD, TOTAL = 2.0, 3.0     # reference note: held, and held plus release tail
+REGISTERS = (36, 55, 72)   # where a preset is sampled when it can be played at will
 PRESET_EXTENSIONS = {".fxp", ".serumpreset", ".vital", ".syx"}
 _SERUM_NAMES = {"serum2": "Serum2"}
 
@@ -34,6 +35,7 @@ class Options:
     plugin: str | None = None         # force this plugin for every input
     use_plugins: bool = True
     note: int | None = None
+    registers: int = 3                # 1: match a single note (smaller files, faster)
     serum_root: str | None = None
     max_frames: int | None = None
     preview: bool = False
@@ -139,6 +141,20 @@ def _serum(path: Path, d: Detected, opts: Options, ctx: Context) -> Result:
 
 # --------------------------------------------------------------------------- references
 
+def _notes(opts: Options) -> tuple[int, ...]:
+    """A stated note means "compare here"; otherwise low, middle and high."""
+    if opts.note is not None or opts.registers < 3:
+        return (opts.note if opts.note is not None else 48,)
+    return REGISTERS
+
+
+def _audible(renders: dict) -> dict | None:
+    """Split patches and drums are silent in some registers; match the ones that sound."""
+    import numpy as np
+
+    kept = {n: a for n, a in renders.items() if float(np.abs(a).max()) > 1e-3}
+    return kept or None
+
 def _plugin_reference(path: Path, d: Detected, opts: Options, ctx: Context):
     """The preset as its own plugin plays it (channels x samples), or None if not installed."""
     name = opts.plugin or d.plugin or next((p for k, p in VST2_PLUGINS.values() if k == d.synth), None)
@@ -156,14 +172,23 @@ def _plugin_reference(path: Path, d: Detected, opts: Options, ctx: Context):
     if chunk is None:
         chunk = data
     plugin.load_chunk(chunk)
-    return plugin.render(opts.note or 48, 100, HOLD, TOTAL)
+    return _audible({n: plugin.render(n, 100, HOLD, TOTAL) for n in _notes(opts)})
 
 
-def _match(audio, name: str, note: int, mode: str, ctx: Context, hold: float = HOLD):
+def _match(reference: dict, name: str, mode: str, ctx: Context):
     from . import match
 
-    target = match.Target(match.prepare(audio, match.SR), note, hold)
-    return match.match(target, name, mode, ctx.renderer), target
+    targets = [match.Target(match.prepare(a, match.SR), n, HOLD) for n, a in sorted(reference.items())]
+    middle = targets.pop(len(targets) // 2)
+    return match.match(middle, name, mode, ctx.renderer, others=targets)
+
+
+def _rate(doc: dict, reference: dict, ctx: Context) -> float:
+    """Mean similarity over every reference note."""
+    from . import score
+
+    return round(sum(score.similarity(a, ctx.renderer.render(doc, n, 100, HOLD, TOTAL))
+                     for n, a in reference.items()) / len(reference), 1)
 
 
 def _preview(doc: str, note: int, ctx: Context) -> bytes:
@@ -176,9 +201,8 @@ def _preview(doc: str, note: int, ctx: Context) -> bytes:
         return target.read_bytes()
 
 
-def _choose(res: Result, patch, reference, note: int, opts: Options, ctx: Context) -> Result:
+def _choose(res: Result, patch, reference, opts: Options, ctx: Context) -> Result:
     """Fill res.doc from the native patch, a sound match, or whichever of the two is closer."""
-    from . import score
     from .vital_writer import build_vital
 
     native_doc = None
@@ -189,19 +213,19 @@ def _choose(res: Result, patch, reference, note: int, opts: Options, ctx: Contex
 
     native_score = None
     if native_doc is not None and reference is not None:
-        native_score = score.similarity(reference, ctx.renderer.render(native_doc, note, 100, HOLD, TOTAL))
+        native_score = _rate(native_doc, reference, ctx)
 
     wants_match = opts.method in ("match", "wavetable", "sampler") or (
         opts.method == "auto" and (native_doc is None or (native_score is not None and native_score < NATIVE_GOOD)))
     if wants_match and reference is not None:
         mode = opts.method if opts.method in ("wavetable", "sampler") else "auto"
-        found, _ = _match(reference, res.name, note, mode, ctx)
+        found = _match(reference, res.name, mode, ctx)
         if native_doc is None or found.score > native_score + NATIVE_BIAS:
             if native_score is not None:
                 found.notes.append(f"chosen over the parameter translation ({native_score:.0f})")
             found.doc["author"] = res.author
             found.doc["preset_style"] = res.category
-            found.doc["comments"] = f"Sound-alike of a {res.synth} preset (presetforge {found.method} match)"
+            found.doc["comments"] = f"Sound-alike of a {res.synth} preset (synthport {found.method} match)"
             res.doc = json.dumps(found.doc, separators=(",", ":"))
             res.method, res.score, res.status = found.method, found.score, "approx"
             res.approximated = [{"field": "sound", "note": n} for n in found.notes]
@@ -251,7 +275,7 @@ def _audio(path: Path, opts: Options, ctx: Context) -> Result:
     hold = min(total, (loud[-1] + 2048) / match.SR if loud else total)
     mode = opts.method if opts.method in ("wavetable", "sampler") else "auto"
     found = match.match(match.Target(a, note, max(0.1, hold)), path.stem, mode, ctx.renderer)
-    found.doc["comments"] = f"Sound-alike made from audio (presetforge {found.method} match)"
+    found.doc["comments"] = f"Sound-alike made from audio (synthport {found.method} match)"
     res.doc = json.dumps(found.doc, separators=(",", ":"))
     res.method, res.score, res.status = found.method, found.score, "approx"
     res.approximated += [{"field": "sound", "note": n} for n in found.notes]
@@ -304,11 +328,10 @@ def convert_file(path: Path, opts: Options, ctx: Context) -> list[Result]:
             except Exception as exc:
                 results[0].approximated.append({"field": "plugin", "note": f"not verified: {exc}"})
             if reference is not None:
-                from . import score
                 res = results[0]
-                res.score = score.similarity(reference, ctx.renderer.render(json.loads(res.doc), note, 100, HOLD, TOTAL))
+                res.score = _rate(json.loads(res.doc), reference, ctx)
                 if res.score < NATIVE_GOOD and opts.method == "auto":
-                    found, _ = _match(reference, res.name, note, "auto", ctx)
+                    found = _match(reference, res.name, "auto", ctx)
                     if found.score > res.score + NATIVE_BIAS:
                         res.doc = json.dumps(found.doc, separators=(",", ":"))
                         res.method, res.score, res.status = found.method, found.score, "approx"
@@ -333,7 +356,7 @@ def convert_file(path: Path, opts: Options, ctx: Context) -> list[Result]:
                     patch.report.approx("plugin", f"not verified: {exc}")
             if patch is None and reference is None:
                 raise RuntimeError(read_error or d.reason or "no reader and no plugin for this preset")
-            results = [_choose(res, patch, reference, note, opts, ctx)]
+            results = [_choose(res, patch, reference, opts, ctx)]
     except Exception as exc:
         results = [_fail(src, d.name, d.synth, exc)]
 
@@ -353,7 +376,6 @@ def _dexed(path: Path, d: Detected, opts: Options, ctx: Context) -> list[Result]
 
     from .readers import dexed
 
-    note = opts.note or 48
     out: list[Result] = []
     seen: dict[str, Result] = {}           # banks often repeat a voice (INIT VOICE especially)
     for patch, error, voice in _native_patches(path, d):
@@ -369,12 +391,11 @@ def _dexed(path: Path, d: Detected, opts: Options, ctx: Context) -> list[Result]
                                          for x in patch.report.dropped) or any(
                 "feedback" in x["field"] for x in patch.report.approximated)
             if opts.method != "native" and (lossy or opts.method != "auto"):
-                mono = dexed.render(voice, note, 100, HOLD, TOTAL)
-                if np.abs(mono).max() > 1e-4:
-                    reference = np.vstack([mono, mono])
+                renders = {n: dexed.render(voice, n, 100, HOLD, TOTAL) for n in _notes(opts)}
+                reference = _audible({n: np.vstack([m, m]) for n, m in renders.items()})
             if patch is None and reference is None:
                 raise RuntimeError(error or "unreadable voice")
-            seen[key] = _choose(res, patch, reference, note, opts, ctx)
+            seen[key] = _choose(res, patch, reference, opts, ctx)
             out.append(seen[key])
         except Exception as exc:
             out.append(_fail(str(path), name, "dexed", exc))

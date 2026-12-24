@@ -3,8 +3,8 @@ import math
 import pytest
 
 from dexed_fixtures import eplano, make_vced, sine_bank, six_op_stack, two_op
-from presetforge.readers import dexed
-from presetforge.readers.dexed import DexedError
+from synthport.readers import dexed
+from synthport.readers.dexed import DexedError
 
 
 def test_pack_unpack_round_trip():
@@ -85,7 +85,7 @@ def test_silent_voice_is_an_error():
 
 def test_all_bank_voices_load_in_vita(tmp_path):
     vita = pytest.importorskip("vita")
-    from presetforge.vital_writer import write_vital
+    from synthport.vital_writer import write_vital
     data, names = sine_bank()
     voices, _ = dexed.parse_syx(data)
     synth = vita.Synth()
@@ -107,7 +107,7 @@ def _spectrum(vita, np, path, note=60):
 def test_fm_renders_sidebands(tmp_path):
     vita = pytest.importorskip("vita")
     np = pytest.importorskip("numpy")
-    from presetforge.vital_writer import write_vital
+    from synthport.vital_writer import write_vital
     u = make_vced("FM1", 5, {1: {"ol": 99}, 2: {"ol": 80}})        # ratio 1:1
     p = dexed.to_patch(dexed.parse_syx(dexed.single_dump(u))[0][0])
     path = tmp_path / "fm.vital"
@@ -121,8 +121,8 @@ def test_chain_modulator_source_slot(tmp_path):
     """Osc 2 modulated by osc 3 uses FM slot 'type 8' (osc 2's sources are osc 1, osc 3)."""
     vita = pytest.importorskip("vita")
     np = pytest.importorskip("numpy")
-    from presetforge.upm import Osc, Patch
-    from presetforge.vital_writer import write_vital
+    from synthport.upm import Osc, Patch
+    from synthport.vital_writer import write_vital
     p = Patch()
     p.oscillators = [Osc(shape="sine", level=0.0), Osc(shape="sine", fm_from=2, fm_index=6.0),
                      Osc(shape="sine", level=0.0)]
@@ -135,7 +135,7 @@ def test_chain_modulator_source_slot(tmp_path):
 def test_eplano_loads_and_renders(tmp_path):
     vita = pytest.importorskip("vita")
     np = pytest.importorskip("numpy")
-    from presetforge.vital_writer import write_vital
+    from synthport.vital_writer import write_vital
     p = dexed.to_patch(dexed.parse_syx(dexed.single_dump(eplano()))[0][0])
     path = tmp_path / "ep.vital"
     write_vital(p, path)

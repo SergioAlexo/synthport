@@ -1,5 +1,5 @@
 """Build DX7 SysEx fixtures in code from the documented packed format (no vendor files)."""
-from presetforge.readers import dexed
+from synthport.readers import dexed
 
 
 def make_vced(name="TEST", algorithm=1, ops=None, feedback=0, lfo=(0, 0, 0, 0, 0, 0, 0), transpose=24):

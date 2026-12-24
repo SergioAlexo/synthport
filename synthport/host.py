@@ -54,7 +54,7 @@ def vst3_dirs() -> list[Path]:
         raw = [Path("/Library/Audio/Plug-Ins/VST3"), Path.home() / "Library/Audio/Plug-Ins/VST3"]
     else:
         raw = [Path.home() / ".vst3", Path("/usr/lib/vst3"), Path("/usr/local/lib/vst3")]
-    extra = env.get("PRESETFORGE_PLUGIN_PATH")
+    extra = env.get("SYNTHPORT_PLUGIN_PATH")
     if extra:
         raw += [Path(p) for p in extra.split(os.pathsep) if p]
     return [p for p in raw if str(p) and p.is_dir()]

@@ -38,12 +38,12 @@ FILTER_MODELS = ("analog", "dirty", "ladder", "digital", "diode", "formant", "co
 
 @functools.lru_cache(maxsize=1)
 def _init_json() -> dict:
-    return json.loads(resources.files("presetforge.data").joinpath("vital_init.json").read_text("utf-8"))
+    return json.loads(resources.files("synthport.data").joinpath("vital_init.json").read_text("utf-8"))
 
 
 @functools.lru_cache(maxsize=1)
 def _ranges() -> dict:
-    return json.loads(resources.files("presetforge.data").joinpath("vital_ranges.json").read_text("utf-8"))
+    return json.loads(resources.files("synthport.data").joinpath("vital_ranges.json").read_text("utf-8"))
 
 
 def wave_data(shape: str) -> str:

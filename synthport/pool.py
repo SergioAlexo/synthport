@@ -10,6 +10,7 @@ from __future__ import annotations
 import multiprocessing as mp
 import os
 import time
+from dataclasses import replace
 from multiprocessing.connection import wait
 from pathlib import Path
 
@@ -26,9 +27,12 @@ def _worker(conn, opts: Options) -> None:
             return
         if job is None:
             return
-        index, path = job
+        index, path, failure = job
         try:
-            results = convert_file(Path(path), opts, ctx)
+            if failure is None:
+                results = convert_file(Path(path), opts, ctx)
+            else:
+                results = _without_plugin(path, opts, ctx, failure)
         except BaseException as exc:  # noqa: BLE001 - the parent must always get an answer
             results = [Result(path, Path(path).stem, "unknown", error=f"{type(exc).__name__}: {exc}")]
         try:
@@ -37,16 +41,28 @@ def _worker(conn, opts: Options) -> None:
             return
 
 
+def _without_plugin(path: str, opts: Options, ctx: Context, failure: str) -> list[Result]:
+    """Second try after the plugin hung or crashed: translate the file alone, and say so."""
+    results = convert_file(Path(path), replace(opts, use_plugins=False, plugin=None, method="auto"), ctx)
+    for r in results:
+        if r.doc:
+            r.approximated.append({"field": "plugin", "note": f"translated without the plugin: {failure}"})
+            r.status = "approx"
+        else:
+            r.error = f"{failure}; without the plugin: {r.error}"
+    return results
+
+
 class _Slot:
     def __init__(self, opts: Options, ctx):
         self.conn, child = ctx.Pipe()
         self.process = ctx.Process(target=_worker, args=(child, opts), daemon=True)
         self.process.start()
         child.close()
-        self.job: tuple[int, str] | None = None
+        self.job: tuple[int, str, str | None] | None = None
         self.started = 0.0
 
-    def give(self, job: tuple[int, str]) -> None:
+    def give(self, job: tuple[int, str, str | None]) -> None:
         self.job, self.started = job, time.monotonic()
         self.conn.send(job)
 
@@ -69,7 +85,8 @@ def run(files: list[str], opts: Options, jobs: int = 1, timeout: float = 600.0):
     # starves Vital's renderer and roughly doubles the time per preset. Inherited by the workers.
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     os.environ.setdefault("OMP_NUM_THREADS", "1")
-    queue = list(enumerate(files))[::-1]
+    queue = [(i, f, None) for i, f in enumerate(files)][::-1]
+    can_retry = opts.method == "auto" and (opts.use_plugins or opts.plugin is not None)
     slots = [_Slot(opts, ctx) for _ in range(max(1, min(jobs, len(files))))] if files else []
     try:
         while queue or any(s.job for s in slots):
@@ -81,7 +98,7 @@ def run(files: list[str], opts: Options, jobs: int = 1, timeout: float = 600.0):
             for i, s in enumerate(slots):
                 if s.job is None:
                     continue
-                index, path = s.job
+                index, path, failure = s.job
                 error = None
                 if s.conn in ready:
                     try:
@@ -99,7 +116,10 @@ def run(files: list[str], opts: Options, jobs: int = 1, timeout: float = 600.0):
                     s.job = None
                     s.stop()
                     slots[i] = _Slot(opts, ctx)
-                    yield index, path, [Result(path, Path(path).stem, "unknown", error=error)]
+                    if can_retry and failure is None:
+                        queue.append((index, path, error))
+                    else:
+                        yield index, path, [Result(path, Path(path).stem, "unknown", error=error)]
     finally:
         for s in slots:
             s.job = None if not s.process.is_alive() else s.job
