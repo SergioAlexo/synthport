@@ -108,6 +108,10 @@ def _native_patches(path: Path, d: Detected) -> list:
         from .readers import rapid
         patches, _ = rapid.patches_from_file(str(path))
         return [(patches[0], None, None)]
+    if d.synth == "syntorial":
+        from .readers import syntorial
+        patches, _ = syntorial.patches_from_file(str(path))
+        return [(patches[0], None, None)]
     from .readers import dexed
     voices, warnings = dexed.parse_syx(path.read_bytes())
     out = []
@@ -127,9 +131,11 @@ def _serum(path: Path, d: Detected, opts: Options, ctx: Context) -> Result:
     from serum2vital.writer import write
 
     from .convert import classify_notes, make_options
+    from .serum_shapes import fill_missing
 
     res = Result(str(path), d.name, d.synth, method="native")
     conv = convert_file(path, make_options(opts.serum_root, opts.max_frames), ctx.serum_cache)
+    fill_missing(conv)
     res.approximated, res.dropped = classify_notes(list(conv.notes))
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "preset.vital"
@@ -345,7 +351,7 @@ def convert_file(path: Path, opts: Options, ctx: Context) -> list[Result]:
             results = [_fail(src, d.name, d.synth, d.reason or "unsupported")]
         else:
             patch, read_error = None, None
-            if d.native and d.synth in ("surge", "rapid"):
+            if d.native and d.synth in ("surge", "rapid", "syntorial"):
                 patch, read_error, _ = _native_patches(path, d)[0]
             res = Result(src, d.name, d.synth)
             reference = None

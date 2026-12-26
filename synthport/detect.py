@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .readers import dexed, rapid, surge
+from .readers import dexed, rapid, surge, syntorial
 
 SERUM2_MAGIC = b"XferJson"
 SERUM1_PLUGIN_ID = b"XfsX"
@@ -53,7 +53,7 @@ def detect(path: Path) -> Detected:
     stem = path.stem
     try:
         with open(path, "rb") as fh:
-            head = fh.read(64)
+            head = fh.read(512)
     except OSError as exc:
         return Detected("unknown", stem, False, f"cannot read file: {exc.strerror or exc}")
     if not head:
@@ -64,8 +64,8 @@ def detect(path: Path) -> Detected:
         plugin_id = head[16:20]
         if head[8:12] == b"FPCh" and plugin_id == SERUM1_PLUGIN_ID:
             return Detected("serum1", _serum_name("serum1", path, stem), True)
-        if surge.looks_like_surge(head):
-            return Detected("surge", surge.program_name(head) or stem, True)
+        if surge.looks_like_surge(head[:64]):
+            return Detected("surge", surge.program_name(head[:64]) or stem, True)
         if rapid.looks_like_rapid(head):
             return Detected("rapid", stem, True, plugin="Rapid")
         program = head[28:56].split(b"\0", 1)[0].decode("latin-1").strip() if head[8:12] != b"FxBk" else ""
@@ -76,7 +76,9 @@ def detect(path: Path) -> Detected:
                         plugin=plugin, native=False)
     if path.suffix.lower() in AUDIO_EXTENSIONS:
         return Detected("audio", stem, True)
-    kind = dexed.looks_like_dx7(head)
+    if syntorial.looks_like_syntorial(head):
+        return Detected("syntorial", syntorial.preset_name(path), True)
+    kind = dexed.looks_like_dx7(head[:64])
     if kind or path.suffix.lower() == ".syx":
         return _detect_dx7(path, stem, kind)
     if head.lstrip()[:1] == b"{":

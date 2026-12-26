@@ -64,6 +64,11 @@ def test_full_patch_loads_and_reads_back(tmp_path):
     assert st["modulation_2_bipolar"] == 1
 
 
+def test_version_is_one_the_real_vital_accepts(tmp_path):
+    _, _, path = load(tmp_path, full_patch())
+    assert json.loads(path.read_text("utf-8"))["synth_version"] == "1.0.7"
+
+
 def test_untouched_keys_stay_at_init(tmp_path):
     base = vita.Synth()
     base.load_init_preset()

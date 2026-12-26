@@ -19,6 +19,7 @@ Source files are never modified, and existing files are never replaced (unless y
 | Surge XT `.fxp` | nothing; Surge XT installed gives much closer results | translated, or re-created by sound |
 | DX7 / Dexed `.syx` | nothing | translated, or re-created from a built-in six-operator render |
 | Parawave Rapid `.fxp` | nothing | experimental estimate |
+| Syntorial / Primer preset (XML, usually no extension) | nothing | experimental: main knobs translated, LFO and mod envelope are not |
 | Another synth with a VST3 | that plugin (`--plugin NAME`) | re-created by sound |
 | Any synth at all | a recording of one note | re-created by sound |
 | `.fxb` `.vstpreset` `.nksf` `.aupreset` `.vitalbank` `.zip` | | opened, contents converted |
@@ -51,8 +52,9 @@ So: keep the plugin installed when you convert, expect a good starting point and
 expect sounds with heavy modulation or effects to drift furthest.
 
 Serum conversion is [serum2vital](https://github.com/btesser/serum2vital); it has not been scored
-here because Serum is not installed. Without `--serum-root` its oscillators are placeholder sines,
-so those results will not sound right.
+here because Serum is not installed. Without `--serum-root`, Serum's "Basic Shapes" and
+default tables are replaced by generated waveforms; any other wavetable becomes a placeholder sine
+and will not sound right. `--report` names the missing ones.
 
 ## Options
 

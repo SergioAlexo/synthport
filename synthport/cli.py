@@ -118,6 +118,7 @@ def collect(inputs: list[str], audio_in_folders: bool) -> tuple[list[tuple[Path,
     from .containers import CONTAINER_EXTENSIONS
     from .detect import AUDIO_EXTENSIONS
     from .engine import PRESET_EXTENSIONS
+    from .readers.syntorial import is_syntorial_file
 
     wanted = PRESET_EXTENSIONS | CONTAINER_EXTENSIONS
     if audio_in_folders:
@@ -139,7 +140,8 @@ def collect(inputs: list[str], audio_in_folders: bool) -> tuple[list[tuple[Path,
                 dirs.sort()
                 rel = os.path.relpath(root, p)
                 for n in sorted(names):
-                    if not n.startswith("._") and Path(n).suffix.lower() in wanted:
+                    if not n.startswith("._") and (
+                            Path(n).suffix.lower() in wanted or is_syntorial_file(Path(root) / n)):
                         add(Path(root) / n, "" if rel == "." else rel)
         elif p.is_file():
             add(p, "")

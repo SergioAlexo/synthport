@@ -25,6 +25,9 @@ import numpy as np
 from .upm import ModRoute, Patch
 
 WAVE_SIZE = 2048
+# vita stamps its presets 99999.9.9, which the real Vital refuses as "created with a newer version".
+# The init preset has exactly the settings of Vital 1.0.7, so later versions upgrade it correctly.
+VITAL_VERSION = "1.0.7"
 SHAPES = ("sine", "saw", "square", "triangle")
 
 # Vital's FM depth is not the textbook modulation index. Measured with vita (see
@@ -141,6 +144,7 @@ def _lfo_points(shape: str) -> dict:
 def build_vital(patch: Patch) -> dict:
     """Return the full Vital preset dict for `patch`."""
     doc = copy.deepcopy(_init_json())
+    doc["synth_version"] = VITAL_VERSION
     st = doc["settings"]
     S = _Settings(st, patch)
     rep = patch.report
@@ -262,6 +266,8 @@ def build_vital(patch: Patch) -> dict:
         S.set("polyphony", v.polyphony)
     if v.bend_range is not None:
         S.set("pitch_bend_range", v.bend_range)
+    if v.legato:
+        S.set("legato", 1)
     if v.glide_s > 0:
         S.set("portamento_time", math.log2(v.glide_s), "glide")
 

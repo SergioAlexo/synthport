@@ -127,6 +127,7 @@ class Voice:
     polyphony: int | None = None
     glide_s: float = 0.0
     bend_range: int | None = None
+    legato: bool = False
 
 
 @dataclass

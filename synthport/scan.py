@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from .detect import detect
+from .readers.syntorial import is_syntorial_file
 
 PRESET_EXTENSIONS = {".fxp", ".serumpreset", ".vital", ".syx"}
 
@@ -31,7 +32,7 @@ def expand(paths: list[str]) -> tuple[list[Path], list[str]]:
                 for n in sorted(names):
                     if n.startswith("._"):  # macOS AppleDouble sidecars
                         continue
-                    if Path(n).suffix.lower() in PRESET_EXTENSIONS:
+                    if Path(n).suffix.lower() in PRESET_EXTENSIONS or is_syntorial_file(Path(root) / n):
                         add(Path(root) / n)
         elif p.is_file():
             add(p)
